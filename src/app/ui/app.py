@@ -16,7 +16,12 @@ from app.agents.base import AgentContext, DummyTrace
 from app.tools.tables import parse_text_table
 from app.tools.options import parse_instrument_errors
 
-st.set_page_config(page_title="Расчётчик МИФИ", page_icon="🧮")
+st.set_page_config(page_title="Ассистент лаборанта МИФИ", page_icon="🧮")
+page = st.sidebar.selectbox("Режим", ["💬 Чат с ассистентом", "🧮 Расчётчик (форма)"], key="page")
+if page.startswith("💬"):
+    from app.ui.chat import render_chat
+    render_chat()
+    st.stop()
 st.title("🧮 Расчётчик измерений")
 st.write("Загрузите фото таблицы или введите измерения текстом. По номеру работы расчётчик найдёт формулу и методику в PDF.")
 with st.sidebar:
