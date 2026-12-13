@@ -19,3 +19,14 @@ reportlab==5.0.0
 
 # Поиск команды: локальный MiniLM через ONNX
 chromadb==1.3.0
+
+# Проверяющий (modules/verifier)
+pydantic==2.14.4
+python-dotenv==1.2.4
+pint==0.26.2
+
+# Экзаменатор (src/app/agents/examiner) и граф Диспетчера
+langgraph==1.3.2
+langgraph-checkpoint-sqlite==3.2.0
+langchain-core==1.9.4
+langchain-openai==1.1.9
