@@ -263,6 +263,7 @@ class IntegrationTests(unittest.TestCase):
     def test_streamlit_text_and_fit(self):
         from streamlit.testing.v1 import AppTest
         page = AppTest.from_file(str(Path(__file__).resolve().parents[1]/"src/app/ui/app.py"), default_timeout=20).run()
+        page.selectbox(key="page").set_value("🧮 Расчётчик (форма)").run()  # по умолчанию открывается общий чат
         self.assertEqual(len(page.exception),0)
         page.radio[1].set_value("Текст таблицы").run()
         page.button[0].click().run()
@@ -326,6 +327,7 @@ class IntegrationTests(unittest.TestCase):
     def test_named_result_in_ui(self):
         from streamlit.testing.v1 import AppTest
         page=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"src/app/ui/app.py"),default_timeout=20).run()
+        page.selectbox(key="page").set_value("🧮 Расчётчик (форма)").run()  # по умолчанию открывается общий чат
         page.radio[1].set_value("Текст таблицы").run()
         page.text_input[0].set_value("1.3")
         page.text_area[1].set_value("L = 1 м")
