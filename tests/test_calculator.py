@@ -327,9 +327,9 @@ class IntegrationTests(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         page=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"src/app/ui/app.py"),default_timeout=20).run()
         page.radio[1].set_value("Текст таблицы").run()
-        page.text_input[0].set_value("1.3")
-        page.text_area[1].set_value("L = 1 м")
-        page.button[0].click().run()
+        next(widget for widget in page.text_input if widget.label == "Номер лабораторной работы").set_value("1.3")
+        next(widget for widget in page.text_area if widget.label == "Что найти и какие величины заданы (необязательно)").set_value("L = 1 м")
+        next(widget for widget in page.button if widget.label == "Посчитать").click().run()
         self.assertEqual(len(page.exception),0)
         self.assertTrue(any(widget.value.startswith("**Ускорение свободного падения g = ") for widget in page.markdown))
 

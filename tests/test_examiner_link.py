@@ -43,6 +43,7 @@ class ExaminerDialogTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.node = make_node(self._tmp.name)
+        self.addCleanup(self.node.examiner.close)
         self.agents = {"examiner": self.node}
         self.waiting = {"examiner": self.node.is_waiting}
 
@@ -68,6 +69,17 @@ class ExaminerDialogTests(unittest.TestCase):
         out = self.say("0,01 мм")
         self.assertEqual(out["route"], "examiner")
 
+    def test_skip_answer_does_not_call_the_model(self):
+        first = self.say(START)
+        for answer in ("не могу", "не могу следующий вопрос", "следующий вопрос"):
+            next_turn = self.say(answer)
+            self.assertEqual(next_turn["route"], "examiner")
+            self.assertIn("Оценка: неверно", next_turn["answer"])
+            self.assertEqual(
+                next_turn["payload"]["examiner"]["llm_calls"],
+                first["payload"]["examiner"]["llm_calls"],
+            )
+
     def test_other_student_is_not_pulled_into_the_session(self):
         self.say(START, student="s1")
         other = self.say("Угол должен быть малым", student="s2", chat="c9")
@@ -83,6 +95,15 @@ class ExaminerDialogTests(unittest.TestCase):
         first = self.say(START)
         self.assertTrue(first["citations"])
         self.assertIn("1.3", first["citations"][0])
+        self.assertTrue(all(source["work"] == "1.3" for source in first["payload"]["examiner"]["sources"]))
+
+        # Поиск может найти страницы других работ, но итоговый ответ не должен их цитировать.
+        finished = first
+        for _ in range(5):
+            finished = self.say("не знаю")
+        self.assertIn("Итог по теме", finished["answer"])
+        self.assertTrue(all(source["work"] == "1.3" for source in finished["payload"]["examiner"]["sources"]))
+        self.assertTrue(all(citation.startswith("1.3,") for citation in finished["citations"]))
 
     def test_injection_inside_dialog_is_blocked(self):
         self.say(START)
@@ -118,7 +139,10 @@ class WiringTests(unittest.TestCase):
                                memory_db=base / "m.db", checkpoint_db=base / "c.db",
                                journal_db=base / "j.db", feedback_log=base / "f.jsonl")
             examiner = build_team_examiner(settings, get_provider=lambda: provider)
-        self.assertIsInstance(examiner.deps.verifier, TeamQuestionVerifier)
+            try:
+                self.assertIsInstance(examiner.deps.verifier, TeamQuestionVerifier)
+            finally:
+                examiner.close()
 
     def test_demo_model_keeps_default_self_check(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,7 +151,10 @@ class WiringTests(unittest.TestCase):
                                memory_db=base / "m.db", checkpoint_db=base / "c.db",
                                journal_db=base / "j.db", feedback_log=base / "f.jsonl")
             examiner = build_team_examiner(settings)
-        self.assertNotIsInstance(examiner.deps.verifier, TeamQuestionVerifier)
+            try:
+                self.assertNotIsInstance(examiner.deps.verifier, TeamQuestionVerifier)
+            finally:
+                examiner.close()
 
 
 if __name__ == "__main__":

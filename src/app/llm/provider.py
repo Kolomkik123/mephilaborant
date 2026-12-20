@@ -93,6 +93,13 @@ class OpenAICompatibleProvider(BaseProvider):
     ) -> LLMResult:
         import base64
 
+        # Only an explicitly selected Groq vision model routes images to Groq.
+        # Text, local and mock requests stay with their configured provider.
+        if images and self.name == "openrouter" and self.vision_model.startswith("groq/"):
+            return _groq_vision(self.vision_model).chat(
+                messages, images=images, json_out=json_out, temperature=temperature
+            )
+
         model = self.vision_model if images else self.model
         payload = [dict(m) for m in messages]
         if images:
@@ -114,6 +121,16 @@ class OpenAICompatibleProvider(BaseProvider):
         try:
             response = self._client.chat.completions.create(**kwargs)
         except Exception as exc:  # сеть, лимит, ключ — наверх одним типом
+            if self.name == "groq":
+                code = getattr(exc, "status_code", None)
+                hint = {
+                    400: "Проверьте формат изображения и название модели.",
+                    401: "Проверьте GROQ_API_KEY в .env.",
+                    403: "Нет доступа к модели. Проверьте разрешения в Groq.",
+                    413: "Уменьшите размер фотографии.",
+                    429: "Достигнут лимит Groq. Повторите позже или введите таблицу текстом.",
+                }.get(code, "Не удалось получить ответ от Groq. Можно ввести таблицу текстом.")
+                raise LLMError(f"Groq ({code or 'сеть'}). {hint}") from None
             raise LLMError(f"{self.name}: {exc}") from exc
         latency = time.perf_counter() - started
 
@@ -129,6 +146,22 @@ class OpenAICompatibleProvider(BaseProvider):
             cost_rub=_cost_rub(model, prompt_tokens, completion_tokens),
             raw=response,
         )
+
+
+def _groq_vision(model_id: str) -> OpenAICompatibleProvider:
+    import os
+
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    if not key:
+        raise LLMError("Для распознавания через Groq добавьте GROQ_API_KEY в .env.")
+    model = model_id.removeprefix("groq/")
+    return OpenAICompatibleProvider(
+        base_url="https://api.groq.com/openai/v1",
+        api_key=key,
+        model=model,
+        vision_model=model,
+        name="groq",
+    )
 
 
 class FallbackProvider(BaseProvider):

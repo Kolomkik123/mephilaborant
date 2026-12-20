@@ -82,6 +82,12 @@ class FitQuantity:
         return f"{self.name} = {self.value:.4g} ± {self.error:.2g}{unit}"
 
 
+def _pendulum_work(state: CalculationState) -> bool:
+    question = state.get("question", "") or ""
+    work = work_from_question(question, state.get("work", ""))
+    return work == "1.3" or bool(re.search(r"маятник|число колебаний", question, re.I))
+
+
 def _prose(question: str) -> str:
     """Слова запроса без таблицы.
 
@@ -210,7 +216,9 @@ class Calculator(Agent):
             self.context.guard_steps()
             self.context.trace.llm_steps += 1
             with self.context.trace.step("calculator.vision", "tool") as step:
-                table = parse_photo_table(state["image"], state.get("question", ""))
+                table = parse_photo_table(
+                    state["image"], state.get("question", ""), pendulum=_pendulum_work(state)
+                )
                 step.meta.update(
                     {
                         "source": "photo",
@@ -459,6 +467,14 @@ class Calculator(Agent):
                 x_unit = table.units.get(x_name, "")
                 y_unit = table.units.get(y_name, "")
                 slope_unit = f"{y_unit}/{x_unit}" if x_unit and y_unit else ""
+                count_time = (x_name == "N" and not x_unit and y_name == "t" and y_unit == "с"
+                              and all(n >= 0 and float(n).is_integer() for n in x_values))
+                if count_time:
+                    slope_unit = y_unit
+                oscillations = count_time and _pendulum_work(state)
+                if oscillations:
+                    lines.append(f"Период по наклону прямой T = ({fit.slope:.5g} ± {fit.slope_error:.2g}) с.")
+                payload["fit"].update(x_unit=x_unit, y_unit=y_unit, slope_unit=slope_unit)
                 for alias, value, error, unit, comment in (
                     ("k", fit.slope, fit.slope_error, slope_unit, f"наклон {y_name}({x_name})"),
                     ("b", fit.intercept, fit.intercept_error, y_unit, "свободный член"),
@@ -482,9 +498,10 @@ class Calculator(Agent):
                         x_values[:size],
                         y_values[:size],
                         fit,
-                        x_label=f"{x_name}, {table.units.get(x_name, '')}".strip(", "),
+                        slope_unit=slope_unit,
+                        x_label="Число колебаний N" if oscillations else f"{x_name}, {x_unit}".strip(", "),
                         y_label=f"{y_name}, {table.units.get(y_name, '')}".strip(", "),
-                        title=f"{y_name} от {x_name}",
+                        title="Время колебаний маятника" if oscillations else f"{y_name} от {x_name}",
                         filename=f"fit_{self.context.trace.request_id}.png",
                         y_errors=[instrument_by_name.get(y_name, 0)] * size if instrument_by_name.get(y_name) else None,
                     )

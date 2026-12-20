@@ -10,6 +10,7 @@ class CalculationState(TypedDict, total=False):
     image: bytes | None
     table_text: str
     mode: Literal["repeat", "fit"]
+    chat_fit_request: bool
     x_column: str
     y_column: str
     instrument_errors: dict[str, dict[str, Any]]

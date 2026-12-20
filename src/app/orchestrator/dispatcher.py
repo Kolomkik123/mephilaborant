@@ -95,6 +95,19 @@ class Dispatcher(Agent):
                     return self._pick(agent, "rule: студент отвечает на вопрос допуска")
             except Exception:  # не удалось узнать — идём обычным путём
                 pass
+        if state.get("chat_fit_request") and state.get("mode") != "fit":
+            # A local navigation hint only. Skip OCR, calculations and verification.
+            return {
+                "route": "fit_form",
+                "route_reason": "rule: график в форме расчёта",
+                "answer": (
+                    "Откройте вкладку **«Форма расчёта»** и выберите **«Зависимость y(x), МНК»**. "
+                    "Загрузите туда фото или вставьте таблицу, укажите столбцы для осей "
+                    "x и y и нажмите **«Посчитать»**. "
+                    "Данные из чата автоматически не переносятся."
+                ),
+                "steps": [{"node": "dispatcher", "result": "route:fit_form"}],
+            }
         if state.get("image") or (state.get("table_text") or "").strip():
             return self._pick("calculator", "rule: во входе есть таблица или фото")
 

@@ -3,6 +3,7 @@
 Без Streamlit, чтобы логику можно было проверить обычными тестами.
 Страница (app.py) только рисует то, что вернули эти функции.
 """
+import re
 import uuid
 
 AGENT_TITLES = {
@@ -21,6 +22,43 @@ CHECK_TITLES = {
     "skipped": "Экзаменатор проверяет вопросы сам",
     "unavailable": "Проверяющий недоступен",
 }
+
+
+# Only requests to perform a fit belong in the form. A question about
+# what a slope means is still a normal chat message.
+_FIT_TERMS = r"(?:график(?:а|у|ом|е|и|ов|ам|ами|ах)?|мнк|метод\w* наименьших квадратов|линейн\w* регресси\w*)"
+_FIT_ACTION = re.compile(
+    r"\b(?:постро(?:й|йте|ить|ишь|ите)|нарису(?:й|йте|ешь)|нарисовать|начерт(?:и|ите|ить)|"
+    r"сделай(?:те)?|покажи(?:те)?|выведи(?:те)?|создай(?:те)?|"
+    r"рассчита(?:й|йте|ть)|посчита(?:й|йте|ть)|примени(?:те|ть)?|"
+    r"найди(?:те)?|проведи(?:те)?|обработай(?:те)?|хочу|нужен|нужна|нужно|давай)\b"
+)
+
+
+def requests_fit(question: str, *, attached: bool = False) -> bool:
+    """Распознать прямую просьбу построить график или выполнить МНК."""
+    text = " ".join(question.lower().split())
+    if re.search(r"\b(?:без (?:построения )?(?:график\w*|мнк)|график не нужен|"
+                 r"не (?:надо |нужно )?(?:стро\w*|постро\w*|рису\w*))\b", text):
+        return False
+    if re.search(r"\bрежим\s*[:=]\s*(?:мнк|fit)\b", text):
+        return True
+    if re.search(r"\b(?:проверь меня|задай вопрос\w*)\b", text):
+        return False
+    if re.search(r"\b(?:построй(?:те)?|нарисуй(?:те)?|начерти(?:те)?)\b.*\bграфик\w*\b", text):
+        return True
+    if re.search(r"\b(?:как|что такое|объясни\w*|расскажи\w*|зачем|почему)\b", text):
+        return False
+    if re.search(r"\b(?:построй(?:те)?|построить|нарисуй(?:те)?)\s+(?:мне\s+)?зависимость\b", text):
+        return True
+    term = re.search(r"\b" + _FIT_TERMS + r"\b", text)
+    if not term:
+        return False
+    if term.start() == 0 and not re.search(r"\b(?:что|как|зачем|почему|означает)\b", text):
+        return True
+    if attached and re.search(r"\b(?:по|через|с помощью) мнк\b", text):
+        return True
+    return bool(_FIT_ACTION.search(text))
 
 
 def new_chat_id() -> str:
@@ -42,6 +80,8 @@ def build_state(question: str, *, student_id: str, chat_id: str, work: str = "",
         "student_id": student_id,
         "chat_id": chat_id,
     }
+    if requests_fit(question, attached=bool(image or table_text.strip())):
+        state["chat_fit_request"] = True
     if image:
         state["image"] = image
     return state
@@ -52,7 +92,7 @@ def describe_result(result: dict) -> dict:
     answer = (result.get("answer") or "").strip() or "Агент не вернул ответ."
     route = result.get("route") or ""
     check = result.get("check_status") or ""
-    caption_parts = [f"Агент: {AGENT_TITLES.get(route, route or '—')}"]
+    caption_parts = [] if route == "fit_form" else [f"Агент: {AGENT_TITLES.get(route, route or '—')}"]
     if check:
         caption_parts.append(f"проверка: {CHECK_TITLES.get(check, check)}")
     return {
