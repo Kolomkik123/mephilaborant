@@ -12,7 +12,11 @@ import re
 from .schemas import SCORE, AnswerRecord, Question, Source
 
 STOP_WORDS = {"стоп", "хватит", "закончить", "конец", "завершить", "stop", "/stop", "выход"}
-DONT_KNOW = re.compile(r"^\s*(не\s+знаю|без\s+понятия|хз|не\s+помню|пропуст\w*|\?+|-+)\s*[.!]*\s*$", re.IGNORECASE)
+DONT_KNOW = re.compile(
+    r"^\s*(не\s+знаю|не\s+могу(?:\s+ответить)?(?:\s+следующий\s+вопрос)?|"
+    r"следующий\s+вопрос|без\s+понятия|хз|не\s+помню|пропуст\w*|\?+|-+)\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
 
 
 def question_id(text: str, work: str = "") -> str:

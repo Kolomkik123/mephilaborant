@@ -576,6 +576,14 @@ class Examiner:
             journal=SessionJournal(settings.journal_db),
         )
 
+    def close(self) -> None:
+        """Close persistent SQLite connections before removing their files."""
+        if self.journal is not None:
+            self.journal.close()
+        connection = getattr(self.graph.checkpointer, "conn", None)
+        if connection is not None:
+            connection.close()
+
     @staticmethod
     def thread_id(user_id: str, chat_id: str) -> str:
         if not (_ID.match(user_id) and _ID.match(chat_id)):
@@ -667,7 +675,11 @@ class Examiner:
             grade=state.get("last_grade"),
             score=score if total else None,
             total=total or None,
-            sources=[{k: h[k] for k in ("work", "title", "page", "section")} for h in state.get("hits", [])][:5],
+            sources=[
+                {k: h[k] for k in ("work", "title", "page", "section")}
+                for h in state.get("hits", [])
+                if state.get("work") and h.get("work") == state["work"]
+            ][:5],
             events=state.get("events", [])[-30:],
             llm_calls=state.get("llm_calls", 0),
             tokens_in=tokens_in,

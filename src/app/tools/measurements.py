@@ -380,6 +380,7 @@ def plot_fit(
     y_errors: Sequence[float] | None = None,
     title: str = "",
     filename: str = "fit.png",
+    slope_unit: str = "",
 ) -> Path:
     """График с точками, планками погрешностей и прямой МНК."""
     import matplotlib
@@ -405,7 +406,8 @@ def plot_fit(
         fit.slope * grid + fit.intercept,
         "-",
         color="#c0392b",
-        label=f"МНК: k = {fit.slope:.4g} ± {fit.slope_error:.2g}",
+        label=(f"МНК: k = ({fit.slope:.5g} ± {fit.slope_error:.2g}) {slope_unit}"
+               if slope_unit else f"МНК: k = {fit.slope:.5g} ± {fit.slope_error:.2g}"),
     )
     axes.set_xlabel(x_label)
     axes.set_ylabel(y_label)

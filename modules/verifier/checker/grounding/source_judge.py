@@ -63,8 +63,6 @@ def judge_sources(answer: str, sources: list[dict], numbers: dict | None = None)
 
     try:
         from langchain_openai import ChatOpenAI
-        from langchain_ollama import ChatOllama
-        from openai import OpenAI
         from langchain_core.messages import SystemMessage, HumanMessage
 
         llm = ChatOpenAI(model=CHECKER_MODEL, temperature=0, api_key=OPENAI_API_KEY, base_url=BASE_URL)

@@ -349,7 +349,7 @@ def parse_text_table(text: str) -> Table:
     return table
 
 
-def parse_photo_table(image: bytes, hint: str = "") -> Table:
+def parse_photo_table(image: bytes, hint: str = "", *, pendulum: bool = False) -> Table:
     """Фото таблицы → Table через модель зрения (Qwen3-VL).
 
     При любом сбое возвращается пустая таблица с предупреждением: расчёт на
@@ -360,10 +360,13 @@ def parse_photo_table(image: bytes, hint: str = "") -> Table:
     system = (
         "[[TASK:vision_table]] Ты распознаёшь таблицы измерений с фотографии "
         "лабораторного журнала. Верни строго JSON вида "
-        '{"columns": {"T": [2.01, 2.00]}, "units": {"T": "с"}} '
+        '{"columns": {"T": [2.01, 2.00]}, "units": {"T": "с"}, "headers": {"T": "T, с"}} '
         "без пояснений. Числа переноси как есть, ничего не досчитывай. "
         "В columns ключи — только обозначения величин, без единиц: "
-        "заголовок 'F, Н' запиши как columns.F и units.F='Н'. "
+        "В headers перепиши заголовки дословно. Единицы бери только из заголовков. "
+        "Если написано только N, верни headers.N='N', units.N=''. "
+        "N может обозначать число колебаний. Не дописывай единицу по имени столбца. "
+        "Заголовок 'F, Н' запиши как columns.F и units.F='Н'. "
         "Силу в ньютонах обозначай кириллической Н или международной N, "
         "не заменяй кириллическую Н на похожую латинскую H. "
         "Если таблица нечитаема, верни "
@@ -406,12 +409,23 @@ def parse_photo_table(image: bytes, hint: str = "") -> Table:
         return Table(source="photo", warnings=["units должен быть объектом JSON"])
     if len({len(v) for v in columns.values()}) > 1:
         return Table(source="photo", warnings=["Столбцы на фото разной длины; проверьте пропуски"])
-    units = {str(k): str(v) for k, v in raw_units.items()}
+    units = {str(k): "" if v is None else str(v) for k, v in raw_units.items()}
+    headers = payload.get("headers")
+    if not isinstance(headers, dict):
+        headers = {}
     from app.tools.units import to_si
     clean_columns, clean_units, warnings = {}, {}, []
     for original_name, values in columns.items():
         name, header_unit = _parse_header_cell(original_name)
         unit = units.get(original_name, units.get(name, header_unit)).strip()
+        if name == "N" and not header_unit:
+            literal = str(headers.get(name, "")).strip()
+            if literal == "N" and unit in {"N", "Н", "H", "1", "-", "—"}:
+                unit = ""
+            elif literal:
+                symbol, printed = _parse_header_cell(literal)
+                if symbol == name and printed:
+                    header_unit = printed
         # A common visual confusion in a force column only. H elsewhere
         # may mean henry and must never be globally treated as newtons.
         if re.fullmatch(r"F(?:_?\d+)?", name) and unit == "H":
@@ -428,6 +442,15 @@ def parse_photo_table(image: bytes, hint: str = "") -> Table:
         clean_columns[name] = values
         if unit:
             clean_units[name] = unit
+    # Older vision responses omit literal headers. Limit disambiguation
+    # to the pendulum experiment with integer counts and a time column.
+    time_unit = to_si(clean_units.get("t", ""))
+    if (pendulum and "N" in columns and "t" in clean_columns
+            and not headers.get("N") and clean_units.get("N") in {"N", "Н", "H", "1", "-", "—"}
+            and time_unit and time_unit[0] == "с"
+            and all(n >= 0 and n.is_integer() for n in columns["N"])):
+        del clean_units["N"]
+        warnings.append("В опыте с маятником N принято за число колебаний. Сверьте заголовок с фото.")
     table = Table(columns=clean_columns, units=clean_units, source="photo", warnings=warnings)
     if table.is_empty:
         table.warnings.append("модель не вернула ни одного числового столбца")
