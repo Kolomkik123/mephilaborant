@@ -50,6 +50,28 @@ def setup():
 
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "ui"
+    if command == "manual":
+        # Отдельная локальная база на каждое издание: номера работ пересекаются.
+        import re
+        if len(sys.argv) != 3 or not re.fullmatch(r"[\w-]+", sys.argv[2]):
+            print("Использование: python run.py manual <название_набора>")
+            return 1
+        folder = ROOT / "artifacts" / sys.argv[2]
+        books = folder / "manuals"
+        if not list(books.glob("*.pdf")):
+            print(f"Добавьте PDF в {books}")
+            return 1
+        env = dict(ENV, METHODICS_DIR=str(books), TEAM_RAW_DIR=str(books),
+                   INDEX_DIR=str(folder / "bm25"), INDEX_BACKEND="bm25",
+                   TEAM_INDEX_DIR=str(folder / "chroma"), TEAM_PARSED_DIR=str(folder / "parsed"),
+                   RETRIEVAL_BACKEND="legacy", SEARCH_BACKEND="pdf", LLM_PROVIDER="mock",
+                   MEMORY_DB=str(folder / "memory.sqlite3"), CHECKPOINT_DB=str(folder / "sessions.sqlite3"),
+                   JOURNAL_DB=str(folder / "journal.sqlite3"),
+                   OPENAI_API_KEY="", OPENROUTER_API_KEY="")
+        if run(["run.py", "index"], env=env):
+            return 1
+        return run(["-m", "streamlit", "run", "src/app/ui/app.py", "--server.address",
+                    "127.0.0.1", "--server.port", "8502", "--browser.gatherUsageStats=false"], env=env)
     if command in {"search-model", "search-ocr-model", "search-parse", "search-index", "search-test"}:
         from app.team_search.cli import execute
         return execute(command)

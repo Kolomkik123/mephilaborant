@@ -52,6 +52,36 @@ Q = "Почему угол отклонения маятника не больш
 
 
 class ConsultantTests(unittest.TestCase):
+    def test_definition_in_conversational_word_order(self):
+        phrase = "Математическим маятником называется материальная точка на невесомой нити."
+        fragments = [
+            hit("Математический маятник", 40),
+            hit("Не отклоняйте математический маятник на большие углы.", 43),
+            hit("1.1.12 изображен математический маятник, подвешенный в точке О.", 41),
+            hit(phrase, 40),
+        ]
+        for request in ("математический маятник что это", "Что это за математический маятник?",
+                        "математический маятник — что это такое?", "математический маятник",
+                        "Что такое математический маятник?", "математический маятник, что значит?"):
+            with self.subTest(request=request):
+                out = consult(request, fragments)
+                self.assertEqual(out["answer"], phrase + " [с. 40]")
+                self.assertEqual(out["citations"], [f"{SRC}, работа 1.3, с. 40"])
+
+    def test_definition_excludes_heading_duplicate_advice_and_truncated_passage(self):
+        heading = "IV. Математический маятник \n \n"
+        text = "Математическим маятником называется идеализированная система с невесомой нитью."
+        out = consult("Что такое математический маятник?", [
+            hit(heading + text[:-15], 40),
+            hit("Не отклоняйте математический маятник на большие углы.", 43),
+            hit(heading + text, 40), hit(text, 40)])
+        self.assertEqual(out["answer"], text + " [с. 40]")
+        self.assertEqual(out["citations"], [f"{SRC}, работа 1.3, с. 40"])
+
+    def test_repeated_control_question_does_not_count_as_a_definition(self):
+        text = "Что такое математический маятник?"
+        self.assertTrue(consult(text, [hit(text, 48)])["refused"])
+
     def test_answer_from_manual_with_page_and_citation(self):
         out = consult(Q, HITS)
         self.assertFalse(out["refused"])

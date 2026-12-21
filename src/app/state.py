@@ -5,9 +5,11 @@ from typing import Any, Literal, TypedDict
 
 
 class CalculationState(TypedDict, total=False):
+    retrieval_backend: Literal["team", "legacy"]
     question: str
     student_id: str
     image: bytes | None
+    photo_mode: Literal["local", "groq", "provider"]
     table_text: str
     mode: Literal["repeat", "fit"]
     chat_fit_request: bool

@@ -36,6 +36,9 @@ def show_message(message: dict) -> None:
         st.warning(message["text"])
     else:
         st.markdown(message["text"])
+    if message.get("photo_columns"):
+        with st.expander("Сверить измерения с фото (СИ)"):
+            st.dataframe(message["photo_columns"])
     for path in message.get("attachments", []):
         if Path(path).is_file():
             st.image(path)
@@ -49,16 +52,48 @@ def show_message(message: dict) -> None:
         st.caption(message["caption"])
 
 with st.sidebar:
-    st.caption(f"Провайдер: {settings.provider}")
-    st.caption(f"Модель текста: {settings.model}; зрения: {settings.vision_model}")
+    photo_mode = "provider"
+    if settings.is_mock:
+        photo_mode = "local"
+        st.caption("Текст и расчёты обрабатываются локально.")
+        if os.getenv("GROQ_API_KEY", "").strip() and settings.vision_model.startswith("groq/"):
+            if st.checkbox("Отправлять фото таблиц в Groq", key="use_groq"):
+                photo_mode = "groq"
+        if photo_mode == "local":
+            st.caption("Фото обрабатываются на компьютере. Подойдут печатные таблицы с ровной сеткой.")
+        else:
+            st.caption(f"Распознавание через {settings.vision_model}. При сбое попробуем прочитать таблицу локально.")
+    else:
+        st.caption(f"Провайдер: {settings.provider}")
+        st.caption(f"Модель текста: {settings.model}; зрения: {settings.vision_model}")
     backend = st.selectbox("Поиск по методичкам", ["team", "legacy"],
         index=0 if os.getenv("RETRIEVAL_BACKEND", "team")=="team" else 1,
         format_func=lambda value: "Поисковик команды · MiniLM + Chroma" if value=="team" else "Встроенный BM25")
     manifest = team_manifest() if backend=="team" else legacy_manifest()
     st.metric("Фрагментов методички", manifest.get("fragments", 0))
-    st.caption("Расчёт использует сохранённую базу: PDF заново не сканируется.")
-    if settings.is_mock:
-        st.info("Mock: расчёты по тексту работают без сети. Для фото нужна модель зрения.")
+    for source in manifest.get("sources", []):
+        st.caption("Источник — " + source)
+    if backend == "team" and not manifest.get("fragments"):
+        st.warning("База MiniLM не собрана. Выполните run.py search-model, run.py search-ocr-model и run.py search-index или выберите BM25.")
+    st.caption("Выбор действует для Консультанта и Расчётчика. Экзаменатор использует банк вопросов BM25.")
+    if st.checkbox("Показать оригинал PDF и контрольные вопросы"):
+        import pymupdf
+        from app.data.index import load_index
+        books = sorted(settings.methodics_dir.glob("*.pdf"))
+        if books:
+            book = st.selectbox("Практикум", books, format_func=lambda path: path.stem)
+            with pymupdf.open(book) as pdf:
+                number = st.number_input("Страница PDF", min_value=1, max_value=len(pdf), value=1)
+                st.image(pdf[number - 1].get_pixmap(matrix=pymupdf.Matrix(1.7, 1.7)).tobytes("png"),
+                         caption=f"{book.stem}, с. {number}")
+            questions = [f for f in load_index("bm25").fragments
+                         if f.source == book.stem and f.kind == "question" and f.page == number]
+            st.caption(f"Контрольные вопросы со страницы по индексу BM25 — {len(questions)}")
+            for item in questions:
+                st.text(item.text)
+        else:
+            st.info("Добавьте практикум в папку методичек и обновите базу.")
+    st.caption("Поиск идёт по локальной базе. Для формулы маятника сверяем разметку страницы PDF.")
     st.divider()
     st.text_input("Ваш ник (для памяти Экзаменатора)", key="student_id")
     st.caption(f"Диалог: {st.session_state.chat_id}")
@@ -99,9 +134,13 @@ with tab_chat:
                                     chat_id=st.session_state.chat_id, work=chat_work,
                                     table_text=chat_table,
                                     image=chat_photo.getvalue() if chat_photo is not None else None)
+                state["retrieval_backend"] = backend
+                state["photo_mode"] = photo_mode
                 with st.spinner("Диспетчер выбирает агента…"):
                     result = run_request(state, student_id=st.session_state.student_id)
                 reply = {"role": "assistant", **describe_result(public_result(result))}
+                if chat_photo is not None and not reply["refused"]:
+                    reply["photo_columns"] = (result.get("payload") or {}).get("columns")
             except Exception as exc:  # страница не должна падать из-за одного запроса
                 reply = {"role": "assistant", "text": f"Ошибка при обработке запроса: {exc}",
                          "citations": [], "caption": "", "attachments": [], "refused": True, "notes": []}
@@ -129,7 +168,7 @@ with tab_calc:
         photo = st.file_uploader("Фото таблицы", type=["png", "jpg", "jpeg"])
         st.caption("Числа после распознавания будут показаны для сверки с журналом.")
     work = st.text_input("Номер лабораторной работы", placeholder="Например: 1.3",
-        help="Для поиска формулы и теории в методичке из data/methodics. Работает и с фото, и с текстовой таблицей.")
+        help="Укажите номер из выбранной методички. Маятник у Воронова — работа 1.1, в учебном образце — 1.3.")
     question = st.text_area("Что найти и какие величины заданы (необязательно)",
         "",
         placeholder="Например: найди ускорение свободного падения. L = 1 м",
@@ -150,6 +189,7 @@ with tab_calc:
     if st.button("Посчитать", type="primary"):
         try:
             state = {"question": question, "work": work.strip(), "table_text": table_text, "mode": mode,
+                     "photo_mode": photo_mode,
                      "instrument_errors": parse_instrument_errors(errors_text),
                      "x_column": x_column, "y_column": y_column}
             if source == "Фотография":

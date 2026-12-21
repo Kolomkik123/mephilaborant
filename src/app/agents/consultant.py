@@ -26,16 +26,24 @@ FRAGMENT_CHARS = 1500
 EXTRACT_SENTENCES = 3
 MIN_SENTENCE_COVERAGE = 0.34
 PAGE_RE = re.compile(r"\[\s*(?:с\.|стр\.?)\s*(\d+)\s*\]", re.IGNORECASE)
-SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n{2,}")
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n[ \t]*\n+")
+DEFINITION_QUERY = re.compile(
+    r"\b(?:что\s+(?:это(?:\s+(?:такое|за))?|такое|значит|означает|называют)"
+    r"|дай(?:те)?\s+определение|определение(?=[\s?!.]*$))\b", re.I
+)
+DEFINITION_MARKER = re.compile(
+    r"\b(?:называ(?:ется|ют|ются)|представляет собой|понимают|это)\b|\s[—–]\s", re.I
+)
 # Вводные обороты вопроса не несут темы и занижают покрытие слов: «что такое X» -> «X».
 FLUFF_RE = re.compile(
-    r"\b(что\s+такое|что\s+значит|что\s+означает|что\s+это|объясни\w*|расскажи\w*|"
+    r"\b(объясни\w*|расскажи\w*|"
     r"скажи\w*|подскажи\w*|пожалуйста|почему|зачем)\b", re.IGNORECASE)
 
 
 def topic_of(question: str) -> str:
     """Тема вопроса без вводных слов; если ничего не осталось, сам вопрос."""
-    topic = " ".join(FLUFF_RE.sub(" ", question).split()).strip(" ?!.,;:")
+    cleaned = DEFINITION_QUERY.sub(" ", question)
+    topic = " ".join(FLUFF_RE.sub(" ", cleaned).split()).strip(" ?!.,;:—–-")
     return topic if len(topic) >= 3 else question
 
 
@@ -70,6 +78,9 @@ class Consultant(Agent):
     def _find(self, question: str, work: str):
         """Фрагменты для ответа. Возвращает (hits, найдено_по_смыслу)."""
         question = topic_of(question)
+        if work and hasattr(self.retriever, "search_work"):
+            found = self.retriever.search_work(question, work, CONTEXT_FRAGMENTS)
+            return found.hits, found.relevant
         found: Retrieval = self.retriever.search(question, top_k=SEARCH_K, kind="text")
         hits = list(found.hits)
         if work:
@@ -85,18 +96,48 @@ class Consultant(Agent):
     @staticmethod
     def _extract(question: str, hits) -> tuple[str, list] | None:
         """Ответ из предложений методички, больше всего похожих на вопрос."""
+        topic = topic_of(question)
+        definition = bool(DEFINITION_QUERY.search(question))
+        bare_heading = False
         scored = []
+        seen = set()
         for order, hit in enumerate(hits):
-            for position, raw in enumerate(SENTENCE_SPLIT_RE.split(hit.fragment.text)):
+            text = re.sub(r"(?<=[а-яёА-ЯЁ])-[ \t]*\n[ \t]*(?=[а-яё])", "", hit.fragment.text)
+            for position, raw in enumerate(SENTENCE_SPLIT_RE.split(text)):
                 sentence = " ".join(raw.split())
-                if len(sentence) < 20:
+                # Заголовок раздела совпадает с запросом, но сам ничего не объясняет.
+                if sentence.casefold() == topic.casefold():
+                    if topic == question.strip(" ?!.,;:"):
+                        bare_heading = True
                     continue
-                score = coverage(question, sentence)
+                if len(sentence) < 20 or sentence.endswith("?"):
+                    continue
+                key = sentence.casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                score = coverage(topic, sentence)
                 if score >= MIN_SENTENCE_COVERAGE:
                     scored.append((score, order, position, sentence, hit))
         if not scored:
             return None
-        best = sorted(scored, key=lambda item: -item[0])[:EXTRACT_SENTENCES]
+        if definition or bare_heading:
+            # Перекрывающиеся фрагменты PDF могут закончиться посреди фразы.
+            definitions = [row for row in scored if row[3].endswith((".", "!", "»"))
+                           and DEFINITION_MARKER.search(row[3])]
+            if definitions:
+                _, _, _, sentence, hit = max(definitions, key=lambda row: row[0])
+                return f"{sentence} [с. {hit.fragment.page}]", [hit]
+            if definition:
+                return None
+        best = []
+        for item in sorted(scored, key=lambda row: -row[0]):
+            if any(other[3].casefold().startswith(item[3].casefold()) and len(other[3]) > len(item[3])
+                   for other in scored):
+                continue
+            best.append(item)
+            if len(best) == EXTRACT_SENTENCES:
+                break
         best.sort(key=lambda item: (item[1], item[2]))
         lines = [f"- {sentence} [с. {hit.fragment.page}]" for _, _, _, sentence, hit in best]
         used = []
@@ -164,7 +205,7 @@ class Consultant(Agent):
             except (LLMError, StepLimitExceeded) as exc:
                 note = f"модель недоступна ({type(exc).__name__})"
         if mode != "llm":
-            extracted = self._extract(topic_of(question), hits)
+            extracted = self._extract(question, hits)
             if extracted is None:
                 return self._refuse(NOT_FOUND, "not_found", work, hits)
             answer, used = extracted
@@ -177,4 +218,7 @@ class Consultant(Agent):
 
 
 def consultant_node(state, context) -> dict:
+    if state.get("retrieval_backend"):
+        from app.data.search_backend import make_retriever
+        return Consultant(context, retriever=make_retriever(state["retrieval_backend"])).process(state)
     return Consultant(context).process(state)

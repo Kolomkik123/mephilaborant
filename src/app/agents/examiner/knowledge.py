@@ -283,7 +283,8 @@ class PdfManualSearch:
 
     def control_questions(self, work: str) -> list[Source]:
         found = self.retriever.fragments_for(work, limit=100, work=str(work), kind="question")
-        return [self._source(item.fragment, CONTROL_SECTION.capitalize()) for item in found.hits]
+        return [self._source(item.fragment, CONTROL_SECTION.capitalize()) for item in found.hits
+                if str(item.fragment.work) == str(work)]
 
 
 def build_search(settings) -> ManualSearch:
