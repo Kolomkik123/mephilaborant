@@ -37,17 +37,17 @@ def verify():
     from fastapi.testclient import TestClient
     from app.api.main import app
     response=TestClient(app).post("/calculate",data={"question":"L = 1 м","work":"1.3",
-        "mode":"repeat","retrieval_backend":"team","table_text":"T, с\n2\n2.01\n1.99"})
+        "mode":"repeat","table_text":"T, с\n2\n2.01\n1.99"})
     api_result=response.json()
     records.append({"name":"api_real_team_search","passed":response.status_code==200 and
         api_result.get("payload",{}).get("indirect",{}).get("quantity")=="g"})
     from streamlit.testing.v1 import AppTest
     page=AppTest.from_file(str(ROOT/"src/app/ui/app.py"),default_timeout=30).run()
-    page.selectbox[0].set_value("team")
-    page.radio[1].set_value("Текст таблицы").run()
-    page.text_input[0].set_value("1.3")
-    page.text_area[1].set_value("L = 1 м")
-    page.button[0].click().run()
+    next(w for w in page.selectbox if w.label == "Поиск по методичкам").set_value("team")
+    page.radio(key="data_source").set_value("Текст таблицы").run()
+    next(w for w in page.text_input if w.label == "Номер лабораторной работы").set_value("1.3")
+    page.text_area(key="question_repeat").set_value("L = 1 м")
+    next(w for w in page.button if w.label == "Посчитать").click().run()
     records.append({"name":"ui_real_team_search","passed":len(page.exception)==0 and
         any(widget.value.startswith("**Ускорение свободного падения g = ") for widget in page.markdown)})
     output=ROOT/"artifacts"

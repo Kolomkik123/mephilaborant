@@ -5,6 +5,38 @@ from app.ui.chat_helpers import build_state, describe_result, new_chat_id
 
 
 class ChatHelpersTests(unittest.TestCase):
+    def test_partial_consultation_does_not_claim_numerical_validation(self):
+        result = {"route": "consultant", "answer": "Определение", "check_status": "partial",
+                  "check_notes": ["LLM не настроена: Source Judge не запускался."]}
+        out = describe_result(result)
+        self.assertEqual(out["notes"], [])
+        self.assertIn("Source Judge", result["check_notes"][0])
+        self.assertNotIn("числа сверены", out["caption"])
+        self.assertIn("источники не проверены", out["caption"])
+
+    def test_chat_keeps_findings_without_checker_diagnostics(self):
+        error = "Число для g не совпадает с ожидаемым значением."
+        source = "Утверждение о периоде не подтверждено методичкой."
+        out = describe_result({"route": "calculator", "check_status": "refuse",
+                               "check_notes": [{"quantity_key": "g", "message": error}, source,
+                                               "Ошибка Source Judge: TimeoutError"]})
+        self.assertEqual(out["notes"], [error, source])
+        self.assertIn("не пройдена", out["caption"])
+
+    def test_checker_status_is_visible_without_service_notes(self):
+        for route, status, note, label in [
+            ("calculator", "partial", "Источники не переданы: невозможно подтвердить утверждения по sources.",
+             "источники не проверены"),
+            ("calculator", "needs_review", "Поле numbers пусто: численная сверка невозможна.", "перепроверьте"),
+            ("consultant", "unavailable", "Проверяющий недоступен: ImportError", "недоступен"),
+            ("examiner", "skipped", "Вопросы Экзаменатора проверяются внутри самого Экзаменатора.", "проверяет вопросы сам"),
+            ("calculator", "skipped", "Проверять нечего: агент отказался или ответа нет.", "не проводилась"),
+        ]:
+            with self.subTest(route=route, status=status):
+                out = describe_result({"route": route, "check_status": status, "check_notes": [note]})
+                self.assertEqual(out["notes"], [])
+                self.assertIn(label, out["caption"])
+
     def test_state_keeps_ids_for_examiner(self):
         state = build_state("  Проверь меня по теме маятник ", student_id="u1", chat_id="c1", work=" 1.3 ")
         self.assertEqual(state["question"], "Проверь меня по теме маятник")

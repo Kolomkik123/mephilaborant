@@ -12,7 +12,7 @@ from app.security import sanitize_fragment
 
 # «работа 1.3», «работе №2.1», «лаба 1.3»: номер выделяется целиком.
 # По номеру фрагменты выбираются напрямую из метаданных PDF.
-WORK_RE = re.compile(r"(?:работ\w*|лаб\w*)\s*№?\s*(\d+[.\-]\d+|\d+)", re.IGNORECASE)
+WORK_RE = re.compile(r"(?:работ\w*|лаб\w*)\s*№?\s*(\d+(?:[.\-]\d+)*[а-яё]?)\b", re.IGNORECASE)
 
 
 def work_from_question(text: str, fallback: str = "") -> str:

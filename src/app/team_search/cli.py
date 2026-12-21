@@ -20,6 +20,7 @@ def execute(command):
     else:
         import os
         os.environ['LLM_PROVIDER']='mock'
+        os.environ['RETRIEVAL_BACKEND']='team'
         from .verify import verify
         return verify()
     return 0
