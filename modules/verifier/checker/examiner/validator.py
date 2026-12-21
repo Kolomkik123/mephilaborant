@@ -1,4 +1,4 @@
-from checker.config import OPENAI_API_KEY, CHECKER_MODEL
+from checker.config import OPENAI_API_KEY, CHECKER_MODEL, BASE_URL
 from checker.schemas import ExaminerJudgeResult
 
 SYSTEM_PROMPT = '''
@@ -36,7 +36,7 @@ def validate_examiner(payload: dict, context: dict, sources: list[dict]) -> dict
         from langchain_openai import ChatOpenAI
         from langchain_core.messages import SystemMessage, HumanMessage
 
-        llm = ChatOpenAI(model=CHECKER_MODEL, temperature=0, api_key=OPENAI_API_KEY)
+        llm = ChatOpenAI(model=CHECKER_MODEL, temperature=0, api_key=OPENAI_API_KEY, base_url=BASE_URL)
         structured = llm.with_structured_output(ExaminerJudgeResult)
         result = structured.invoke([
             SystemMessage(content=SYSTEM_PROMPT),
