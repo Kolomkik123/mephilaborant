@@ -80,7 +80,8 @@ class OpenAICompatibleProvider(BaseProvider):
         self._client = OpenAI(
             base_url=base_url,
             api_key=api_key or "not-needed",
-            timeout=settings.request_timeout_s,
+            timeout=min(settings.request_timeout_s, 20) if name == "groq" else settings.request_timeout_s,
+            **({"max_retries": 0} if name == "groq" else {}),
         )
 
     def chat(
@@ -146,6 +147,13 @@ class OpenAICompatibleProvider(BaseProvider):
             cost_rub=_cost_rub(model, prompt_tokens, completion_tokens),
             raw=response,
         )
+
+
+def groq_vision() -> OpenAICompatibleProvider:
+    """Фотографии отдельно от текстового провайдера, без ключа OpenRouter."""
+    if not settings.vision_model.startswith("groq/"):
+        raise LLMError("Выберите модель Groq в LLM_VISION_MODEL.")
+    return _groq_vision(settings.vision_model)
 
 
 def _groq_vision(model_id: str) -> OpenAICompatibleProvider:

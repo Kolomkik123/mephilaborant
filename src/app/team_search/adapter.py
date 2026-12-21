@@ -13,6 +13,23 @@ def adapt(query, sources):
                      dense_score=max((hit.dense_score for hit in hits),default=0))
 
 class TeamRetriever:
+    def search_work(self, query, work, top_k):
+        """При заданном номере ищем внутри работы, не по всем книгам."""
+        ranked = search_manuals(query, work=work, k=max(15, top_k * 3))
+        similarity = {item.chunk_id: item.similarity for item in ranked}
+        terms = content_terms(query)
+        candidates = []
+        for item in fragments_by_work(work, None):
+            # Вопросы для самопроверки не должны становиться ответами Консультанта.
+            if "КОНТРОЛЬНЫЕ ВОПРОСЫ" in " ".join(item.text.upper().split()) or item.text.count("?") >= 2:
+                continue
+            item.similarity = similarity.get(item.chunk_id, 0)
+            overlap = len(terms & content_terms(item.text))
+            if overlap or item.similarity:
+                candidates.append((overlap, item.similarity, item))
+        candidates.sort(key=lambda row: row[:2], reverse=True)
+        return adapt(query, [row[2] for row in candidates[:top_k]])
+
     def fragments_for(self,work_or_topic,limit=5,work="",kind="text"):
         if kind!="text":
             raise ValueError("Поисковик команды пока предоставляет текстовые фрагменты, не отдельный банк вопросов")

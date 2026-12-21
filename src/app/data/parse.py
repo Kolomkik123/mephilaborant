@@ -19,9 +19,14 @@ CHUNK_OVERLAP = 150
 
 # «Работа 1.4», «Лабораторная работа № 3», «2.7. Измерение ...»
 WORK_RE = re.compile(
-    r"(?:лабораторная\s+работа|работа)\s*№?\s*(\d+[.\-]?\d*)", re.IGNORECASE
+    r"^\s*(?:лабораторная\s+)?работа\s*№?\s*(\d+(?:[.\-]\d+)*[а-яё]?)\b(?=[\s.:–—-]|$)", re.I | re.M
 )
-QUESTIONS_HEAD_RE = re.compile(r"контрольные\s+вопрос", re.IGNORECASE)
+QUESTIONS_HEAD_RE = re.compile(
+    r"^\s*(?:(?:лабораторная\s+)?работа\s*№?\s*[\d.-]+[а-яё]?[.:\s]*)?"
+    r"контрольные\s+вопросы(?:\s+и\s+задания)?[.:]?\s*$", re.I
+)
+CONTENTS_RE = re.compile(r"^\s*(?:содержание|оглавление)\s*$", re.I | re.M)
+FIRST_NUMBER_RE = re.compile(r"^\s*(\d+)[.)]\s+")
 QUESTION_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-–—•])\s*(.+)$")
 
 
@@ -104,12 +109,12 @@ def _extract_questions(page_text: str) -> list[str]:
         if not stripped:
             continue
         # Новый крупный раздел обрывает список вопросов.
-        if WORK_RE.search(stripped) or stripped.isupper() and len(stripped) > 12:
+        if WORK_RE.search(stripped) or stripped.upper() == "ПРИЛОЖЕНИЕ" or stripped.isupper() and len(stripped) > 12:
             break
         match = QUESTION_ITEM_RE.match(line)
         if match:
             out.append(match.group(1).strip())
-        elif out and len(stripped) > 3 and not stripped[0].isdigit():
+        elif out and not stripped.isdecimal():
             # Продолжение предыдущего вопроса, перенесённое на новую строку.
             out[-1] = f"{out[-1]} {stripped}"
     return [q for q in out if len(q) > 10]
@@ -120,15 +125,27 @@ def parse_pdf(path: Path) -> ParsedDoc:
     source = path.stem
     doc = ParsedDoc(source=source)
     current_work = ""
+    expected_item = None
 
     for page_number, page_text in enumerate(_page_texts(path), start=1):
-        if not page_text.strip():
+        # Убираем колонтитул, склеиваем переносы слов и отдельные строки «3.».
+        page_text = re.sub(rf"^\s*{page_number}[ \t]*\n", "", page_text)
+        page_text = re.sub(r"(?<=[а-яёА-ЯЁ])-\s*\n\s*(?=[а-яё])", "", page_text)
+        page_text = re.sub(r"(?m)^[ \t]*(\d+[.)])[ \t]*\n[ \t]*(?=[А-ЯЁ])", r"\1 ", page_text)
+        if not page_text.strip() or CONTENTS_RE.search(page_text):
+            expected_item = None
             continue
         work_match = WORK_RE.search(page_text)
         if work_match:
             current_work = work_match.group(1)
 
-        questions = _extract_questions(page_text)
+        # Продолжаем список только при совпадении нумерации на соседних страницах.
+        first = FIRST_NUMBER_RE.match(page_text)
+        continued = bool(not work_match and first and int(first[1]) == expected_item)
+        question_text = ("Контрольные вопросы\n" if continued else "") + page_text
+        questions = _extract_questions(question_text)
+        items = re.findall(r"(?m)^\s*(\d+)[.)]\s+", page_text)
+        expected_item = int(items[-1]) + 1 if questions and items else None
 
         # Страница, которая почти целиком занята списком контрольных вопросов,
         # не попадает в текстовый индекс: для расчёта нужны определения

@@ -242,6 +242,12 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
     def plan_manual(state: ExamState, run: Run) -> dict:
         work, topic = state["work"], state["topic"]
         control = logic.control_questions_to_q(deps.search.control_questions(work), topic)
+        if len(control) > s.max_questions:
+            # В одной работе могут быть разные опыты. Сохраняем порядок PDF
+            # при равенстве оценок, но вопросы по выбранной теме идут раньше.
+            from .text import content_stems
+            terms = set(content_stems(topic))
+            control.sort(key=lambda q: len(terms.intersection(content_stems(q.text))), reverse=True)
         for q in control:
             # Где в методичке ответ на контрольный вопрос — ищем внутри той же работы.
             ev = [h.source for h in deps.search.search(q.text, k=3, work=work)]

@@ -349,19 +349,39 @@ def parse_text_table(text: str) -> Table:
     return table
 
 
-def parse_photo_table(image: bytes, hint: str = "", *, pendulum: bool = False) -> Table:
-    """Фото таблицы → Table через модель зрения (Qwen3-VL).
+def parse_photo_table(image: bytes, hint: str = "", *, pendulum: bool = False, mode="provider") -> Table:
+    if mode != "local":
+        table = _vision_table(image, hint, pendulum=pendulum, groq=mode == "groq")
+        if not table.is_empty or mode != "groq":
+            return table
+    try:
+        from app.tools.grid_ocr import read_grid
+        table = _photo_payload(read_grid(image), pendulum=pendulum)
+    except ValueError as exc:
+        table = Table(source="photo", warnings=[str(exc)])
+    except Exception:
+        table = Table(source="photo", warnings=["Не удалось прочитать изображение локально."])
+    if mode == "groq":
+        note = ("Groq и локальное распознавание не смогли прочитать таблицу." if table.is_empty
+                else "Groq не распознал таблицу. Сработало локальное распознавание.")
+        table.warnings.insert(0, note)
+    return table
+
+
+def _vision_table(image: bytes, hint: str, *, pendulum: bool, groq: bool) -> Table:
+    """Фото таблицы → Table через настроенную модель зрения.
 
     При любом сбое возвращается пустая таблица с предупреждением: расчёт на
     выдуманных числах недопустим, лучше попросить ввести таблицу руками.
     """
-    from app.llm.provider import LLMError, get_provider
+    from app.llm.provider import LLMError, get_provider, groq_vision
 
     system = (
         "[[TASK:vision_table]] Ты распознаёшь таблицы измерений с фотографии "
         "лабораторного журнала. Верни строго JSON вида "
         '{"columns": {"T": [2.01, 2.00]}, "units": {"T": "с"}, "headers": {"T": "T, с"}} '
         "без пояснений. Числа переноси как есть, ничего не досчитывай. "
+        "Пропусти служебный столбец № или No. Сохрани N, если это число колебаний. "
         "В columns ключи — только обозначения величин, без единиц: "
         "В headers перепиши заголовки дословно. Единицы бери только из заголовков. "
         "Если написано только N, верни headers.N='N', units.N=''. "
@@ -372,10 +392,11 @@ def parse_photo_table(image: bytes, hint: str = "", *, pendulum: bool = False) -
         "Если таблица нечитаема, верни "
         '{"error": "unreadable", "message": "<что мешает>"}.'
     )
-    user = hint or "Распознай таблицу измерений с фото."
+    user = (hint if not groq else "") or "Распознай таблицу измерений с фото."
 
     try:
-        result = get_provider().chat(
+        provider = groq_vision() if groq else get_provider()
+        result = provider.chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             images=[image],
             json_out=True,
@@ -384,6 +405,10 @@ def parse_photo_table(image: bytes, hint: str = "", *, pendulum: bool = False) -
     except (LLMError, json.JSONDecodeError, ValueError) as exc:
         return Table(source="photo", warnings=[f"распознавание не удалось: {exc}"])
 
+    return _photo_payload(payload, pendulum=pendulum)
+
+
+def _photo_payload(payload: dict, *, pendulum: bool) -> Table:
     if not isinstance(payload, dict):
         return Table(source="photo", warnings=["Ожидался объект JSON с таблицей"])
     if "error" in payload:

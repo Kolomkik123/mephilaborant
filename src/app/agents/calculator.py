@@ -85,7 +85,7 @@ class FitQuantity:
 def _pendulum_work(state: CalculationState) -> bool:
     question = state.get("question", "") or ""
     work = work_from_question(question, state.get("work", ""))
-    return work == "1.3" or bool(re.search(r"маятник|число колебаний", question, re.I))
+    return work in {"1.1", "1.3"} or bool(re.search(r"маятник|число колебаний", question, re.I))
 
 
 def _prose(question: str) -> str:
@@ -213,11 +213,14 @@ class Calculator(Agent):
 
     def _get_table(self, state: CalculationState) -> Table:
         if state.get("image"):
-            self.context.guard_steps()
-            self.context.trace.llm_steps += 1
+            photo_mode = state.get("photo_mode", "provider")
+            if photo_mode != "local":
+                self.context.guard_steps()
+                self.context.trace.llm_steps += 1
             with self.context.trace.step("calculator.vision", "tool") as step:
                 table = parse_photo_table(
-                    state["image"], state.get("question", ""), pendulum=_pendulum_work(state)
+                    state["image"], state.get("question", ""), pendulum=_pendulum_work(state),
+                    mode=photo_mode,
                 )
                 step.meta.update(
                     {
@@ -441,6 +444,7 @@ class Calculator(Agent):
         #    повторных измерений прямая бессмысленна: «T(L)» по пяти почти
         #    одинаковым L даёт R² = 0.38 и график ни о чём. Столбцы разной
         #    длины — скорее всего зависимость с пропуском, их тоже строим.
+        oscillations = False
         if is_dependence:
             (x_name, x_values), (y_name, y_values) = numeric_columns[0], numeric_columns[1]
             size = len(x_values)
@@ -557,6 +561,25 @@ class Calculator(Agent):
                 from_fit=tuple(derived),
             )
 
+        pdf_explanation = ""
+        if work and not formula and from_methodics is None:
+            from app.tools.pdf_relations import pendulum_formula
+            period = "k" if is_dependence and oscillations else ("T" if not is_dependence else "")
+            if period in measured_names and ({"L", "l"} & (set(measured_names) | set(known))):
+                # В больших работах уравнение может быть далеко за первыми пятью фрагментами.
+                chapter = self.retriever.fragments_for(_prose(question), limit=500, work=work)
+                recovered = pendulum_formula(
+                    chapter.hits, work, question, measured_names, known,
+                    {**table.units, **given_units, **{n: v.unit for n, v in derived.items()}}, period,
+                )
+                if recovered:
+                    from_methodics, pdf_explanation, evidence = recovered
+                    self._methodics_fragments = [evidence]
+                    values_si = {**known, **{n: r.mean for n, r in results.items()},
+                                 **{n: v.value for n, v in derived.items()}}
+                    if any(values_si[n] <= 0 for n in symbols_of(from_methodics.expression)):
+                        raise ValueError("Период и размеры маятника должны быть положительными.")
+
         if from_methodics is not None:
             payload["methodics"] = self._methodics_fragments
             formula = from_methodics.expression
@@ -568,10 +591,11 @@ class Calculator(Agent):
                 if rejected
                 else "Формулы в запросе нет"
             )
-            lines.append(
-                f"{preamble}, взял из методички: "
-                f"{from_methodics.as_text} ({citation})."
-            )
+            if pdf_explanation:
+                lines.append(pdf_explanation)
+                lines.append(f"Выразил ускорение свободного падения g = {formula}.")
+            else:
+                lines.append(f"{preamble}, взял из методички: {from_methodics.as_text} ({citation}).")
             if from_methodics.steps:
                 # Подстановка ступени — не только удобство: производная по
                 # измеренной величине берётся сразу, без промежуточного
@@ -792,4 +816,7 @@ class Calculator(Agent):
 
 
 def calculator_node(state: CalculationState, context) -> CalculationState:
+    if state.get("retrieval_backend"):
+        from app.data.search_backend import make_retriever
+        return Calculator(context, retriever=make_retriever(state["retrieval_backend"])).process(state)
     return Calculator(context).process(state)

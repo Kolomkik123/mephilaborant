@@ -19,7 +19,7 @@ CHECK_TITLES = {
     "needs_review": "проверить не удалось — перепроверьте сами",
     "revise": "ответ переделан",
     "refuse": "не пройдена",
-    "skipped": "Экзаменатор проверяет вопросы сам",
+    "skipped": "не проводилась",
     "unavailable": "Проверяющий недоступен",
 }
 
@@ -87,6 +87,24 @@ def build_state(question: str, *, student_id: str, chat_id: str, work: str = "",
     return state
 
 
+def _student_notes(result: dict) -> list[str]:
+    """В чате оставляем замечания к ответу. Диагностика остаётся в check_notes."""
+    if result.get("check_status") in {"skipped", "unavailable"}:
+        return []
+    diagnostics = (
+        "LLM не настроена", "Ошибка Source Judge:", "Источники не переданы:",
+        "Поле numbers пусто:", "Некорректная запись numbers[",
+    )
+    notes = []
+    for issue in result.get("check_notes") or []:
+        # Численный валидатор возвращает запись с полями сравнения и сообщением.
+        message = issue.get("message") if isinstance(issue, dict) else issue
+        text = str(message or "").strip()
+        if text and not text.startswith(diagnostics):
+            notes.append(text)
+    return notes
+
+
 def describe_result(result: dict) -> dict:
     """Что показать в чате: текст ответа, источники, подпись «агент / проверка», картинки."""
     answer = (result.get("answer") or "").strip() or "Агент не вернул ответ."
@@ -94,12 +112,17 @@ def describe_result(result: dict) -> dict:
     check = result.get("check_status") or ""
     caption_parts = [] if route == "fit_form" else [f"Агент: {AGENT_TITLES.get(route, route or '—')}"]
     if check:
-        caption_parts.append(f"проверка: {CHECK_TITLES.get(check, check)}")
+        status = CHECK_TITLES.get(check, check)
+        if route == "consultant" and check == "partial":
+            status = "источники не проверены автоматически"
+        elif route == "examiner" and check == "skipped" and not result.get("refused"):
+            status = "Экзаменатор проверяет вопросы сам"
+        caption_parts.append(f"проверка: {status}")
     return {
         "text": answer,
         "citations": [str(c) for c in (result.get("citations") or [])],
         "caption": " · ".join(caption_parts),
         "attachments": [str(p) for p in (result.get("attachments") or [])],
         "refused": bool(result.get("refused")),
-        "notes": [str(n) for n in (result.get("check_notes") or [])],
+        "notes": _student_notes(result),
     }
