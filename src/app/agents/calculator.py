@@ -23,6 +23,7 @@ import math
 from dataclasses import dataclass
 
 from app.agents.base import Agent, StepLimitExceeded
+from app.data.index import content_terms
 from app.data.retriever import Retrieval, Retriever, work_from_question
 from app.state import CalculationState
 from app.tools import measurements as m
@@ -153,7 +154,7 @@ class Calculator(Agent):
         self._methodics_fragments = []
         query = _prose(question)
         with self.context.trace.step("calculator.search_formula", "retrieval") as step:
-            found = self.retriever.fragments_for(query, limit=5, work=work)
+            found = self.retriever.fragments_for(query, limit=None if work else 5, work=work)
             step.meta.update(
                 {
                     "work": work,
@@ -164,23 +165,30 @@ class Calculator(Agent):
             )
 
         def pick(retrieval: Retrieval) -> Formula | None:
-            if not retrieval.hits:
-                return None
-            selected = pick_formula(
-                [hit.fragment.text for hit in retrieval.hits],
-                measured,
-                [hit.fragment.citation for hit in retrieval.hits],
-                known=known,
-                units=units,
-                notes=self._formula_notes,
-                from_fit=from_fit,
-            )
-            if selected is not None:
+            # Вспомогательные равенства из разных книг могут использовать
+            # одни буквы для разных величин. Разбираем каждую книгу отдельно.
+            books = {}
+            for hit in retrieval.hits:
+                books.setdefault(hit.fragment.source, []).append(hit.fragment)
+            terms = content_terms(query)
+            def relevance(fragments):
+                return max(len(terms & content_terms(f.text)) for f in fragments)
+
+            for fragments in sorted(books.values(), key=relevance, reverse=True):
+                notes = []
+                selected = pick_formula(
+                    [f.text for f in fragments], measured, [f.citation for f in fragments],
+                    known=known, units=units, notes=notes, from_fit=from_fit,
+                )
+                if selected is None:
+                    self._formula_notes.extend(notes)
+                    continue
+                self._formula_notes = notes
                 self._methodics_fragments = [
-                    {"citation": hit.fragment.citation, "text": hit.fragment.text}
-                    for hit in retrieval.hits
+                    {"citation": f.citation, "text": f.text} for f in fragments
                 ]
-            return selected
+                return selected
+            return None
 
         with self.context.trace.step("calculator.pick_formula", "tool") as step:
             formula = pick(found)
@@ -539,7 +547,7 @@ class Calculator(Agent):
         formula_source = "запрос" if formula else ""
         citation = ""
         work = work_from_question(question, state.get("work", ""))
-        if work and not re.fullmatch(r"\d+(?:[.\-]\d+)?", work):
+        if work and not re.fullmatch(r"\d+(?:[.\-]\d+)?[а-яё]?", work):
             raise ValueError("Укажите номер работы в виде 1.3 или напишите его в задании: Работа 1.3")
         # Искать формулу стоит, когда есть за что зацепиться: названа работа
         # или измерено несколько величин. По одному столбцу и без номера
@@ -567,7 +575,7 @@ class Calculator(Agent):
             period = "k" if is_dependence and oscillations else ("T" if not is_dependence else "")
             if period in measured_names and ({"L", "l"} & (set(measured_names) | set(known))):
                 # В больших работах уравнение может быть далеко за первыми пятью фрагментами.
-                chapter = self.retriever.fragments_for(_prose(question), limit=500, work=work)
+                chapter = self.retriever.fragments_for(_prose(question), limit=None, work=work)
                 recovered = pendulum_formula(
                     chapter.hits, work, question, measured_names, known,
                     {**table.units, **given_units, **{n: v.unit for n, v in derived.items()}}, period,
@@ -629,7 +637,7 @@ class Calculator(Agent):
         elif result_symbol:
             label = infer_quantity_name(result_symbol, [question], ["запрос"])
             if work:
-                definitions = self.retriever.fragments_for(_prose(question), limit=5, work=work)
+                definitions = self.retriever.fragments_for(_prose(question), limit=None, work=work)
                 documented = infer_quantity_name(result_symbol,
                     [hit.fragment.text for hit in definitions.hits],
                     [hit.fragment.citation for hit in definitions.hits])

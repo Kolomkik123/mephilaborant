@@ -61,6 +61,7 @@ class ExamState(TypedDict, total=False):
     user_id: str
     chat_id: str
     request: str
+    requested_work: str
     topic: str
     is_physics: bool
     search_query: str
@@ -211,7 +212,7 @@ def build_graph(deps: ExaminerDeps, checkpointer=None):
 
     @node("retrieve")
     def retrieve(state: ExamState, run: Run) -> dict:
-        hits = deps.search.search(state["search_query"], k=5)
+        hits = deps.search.search(state["search_query"], k=5, work=state.get("requested_work") or None)
         return {"hits": _hits_to_dicts(hits), "search_attempts": state.get("search_attempts", 0) + 1}
 
     @node("check_relevance")
@@ -603,7 +604,7 @@ class Examiner:
         snapshot = self.graph.get_state(self._config(user_id, chat_id))
         return any(t.interrupts for t in snapshot.tasks)
 
-    def start(self, user_id: str, chat_id: str, request: str, mode: Mode = "train") -> ExamTurn:
+    def start(self, user_id: str, chat_id: str, request: str, mode: Mode = "train", *, work: str = "") -> ExamTurn:
         config = self._config(user_id, chat_id)
         if mode not in ("train", "trial"):
             raise ValueError("mode: train или trial")
@@ -613,6 +614,7 @@ class Examiner:
             "user_id": user_id,
             "chat_id": chat_id,
             "request": request,
+            "requested_work": work,
             "mode": mode,
             "search_attempts": 0,
             "hits": [],

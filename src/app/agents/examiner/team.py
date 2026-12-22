@@ -87,12 +87,19 @@ def turn_to_text(turn: ExamTurn) -> str:
 
 def turn_to_update(turn: ExamTurn) -> dict:
     """ExamTurn → изменения общего состояния (поля как у calculator_node)."""
-    citations = [
-        f"{s['work']}, с. {s['page']}" if s.get("page") else str(s["work"])
-        for s in turn.sources
-        if s.get("work")
-    ]
     question = turn.question or {}
+    source = question.get("source")
+    citations = []
+    for s in ([source] if source else turn.sources):
+        if not s.get("work"):
+            continue
+        label = str(s["work"])
+        if s.get("page"):
+            label += f", с. {s['page']}"
+        if s.get("title"):
+            label += f" — {s['title']}"
+        if label not in citations:
+            citations.append(label)
     if question.get("origin") == "general":
         citations = []  # вопрос «не из методички»: ссылок на страницы нет
     update: dict = {
@@ -138,7 +145,9 @@ class ExaminerNode:
             if self.examiner.is_waiting(user_id, chat_id):
                 turn = self.examiner.answer(user_id, chat_id, text)
             else:
-                turn = self.examiner.start(user_id, chat_id, text)
+                from app.data.retriever import work_from_question
+                work = str(state.get("work") or work_from_question(text)).strip()
+                turn = self.examiner.start(user_id, chat_id, text, **({"work": work} if work else {}))
         except SessionConflict as exc:  # гонка двух запросов в одном чате
             turn = ExamTurn(status="error", message=str(exc))
         return turn_to_update(turn)

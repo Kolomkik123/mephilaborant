@@ -272,7 +272,10 @@ class PdfManualSearch:
         )
 
     def search(self, query: str, k: int = 5, work: str | None = None) -> list[Hit]:
-        found = self.retriever.search(query, top_k=max(k * 3, k), kind="text")
+        if work and hasattr(self.retriever, "search_work"):
+            found = self.retriever.search_work(query, str(work), k)
+        else:
+            found = self.retriever.search(query, top_k=max(k * 3, k), kind="text")
         hits = []
         for item in found.hits:
             if work and str(item.fragment.work) != str(work):
@@ -282,7 +285,7 @@ class PdfManualSearch:
         return hits[:k]
 
     def control_questions(self, work: str) -> list[Source]:
-        found = self.retriever.fragments_for(work, limit=100, work=str(work), kind="question")
+        found = self.retriever.fragments_for(work, limit=None, work=str(work), kind="question")
         return [self._source(item.fragment, CONTROL_SECTION.capitalize()) for item in found.hits
                 if str(item.fragment.work) == str(work)]
 
