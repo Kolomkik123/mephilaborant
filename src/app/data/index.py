@@ -96,7 +96,7 @@ class BM25Index:
                 self.df[term] += 1
         self.avg_len = sum(self.lengths) / len(self.lengths) if self.lengths else 0.0
 
-    def search(self, query: str, top_k: int = 5, kind: str | None = None) -> list[Hit]:
+    def search(self, query: str, top_k: int = 5, kind: str | None = None, *, work: str = "") -> list[Hit]:
         terms = tokenize(query)
         if not terms or not self.fragments:
             return []
@@ -104,7 +104,7 @@ class BM25Index:
         scored: list[Hit] = []
         for position, counts in enumerate(self.tokens):
             fragment = self.fragments[position]
-            if kind and fragment.kind != kind:
+            if (work and fragment.work != work) or (kind and fragment.kind != kind):
                 continue
             length = self.lengths[position]
             score = 0.0

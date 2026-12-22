@@ -14,7 +14,7 @@ def adapt(query, sources):
 
 class TeamRetriever:
     def search_work(self, query, work, top_k):
-        """При заданном номере ищем внутри работы, не по всем книгам."""
+        """Ищем во всех книгах, где встречается этот номер работы."""
         ranked = search_manuals(query, work=work, k=max(15, top_k * 3))
         similarity = {item.chunk_id: item.similarity for item in ranked}
         terms = content_terms(query)

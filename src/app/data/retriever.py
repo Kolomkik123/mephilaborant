@@ -90,10 +90,15 @@ class Retriever:
             coverage=best_coverage,
         )
 
+    def search_work(self, query: str, work: str, top_k: int = 5) -> Retrieval:
+        """Ранжируем фрагменты всех пособий с этим номером до отсечения выдачи."""
+        hits = self.index.search(query, top_k=top_k, kind="text", work=work)
+        return Retrieval(query=query, hits=hits, relevant=bool(hits))
+
     def fragments_for(
         self,
         work_or_topic: str,
-        limit: int = 5,
+        limit: int | None = 5,
         work: str = "",
         kind: str = "text",
     ) -> Retrieval:
@@ -105,11 +110,8 @@ class Retriever:
         """
         if work:
             by_work = self.index.by_work(work, kind=kind)
-            if by_work:
-                return Retrieval(
-                    query=work_or_topic, hits=by_work[:limit], relevant=True
-                )
-        return self.search(work_or_topic, top_k=limit, kind=kind)
+            return Retrieval(query=work_or_topic, hits=by_work[:limit], relevant=bool(by_work))
+        return self.search(work_or_topic, top_k=5 if limit is None else limit, kind=kind)
 
     def questions_for(
         self, work_or_topic: str, limit: int = 5, work: str = ""
@@ -117,8 +119,8 @@ class Retriever:
         """Контрольные вопросы методички по работе или теме.
 
         Если номер работы известен, он важнее лексической близости: вопросы
-        чужой работы на допуске бесполезны. Поэтому при заданном work сначала
-        берутся вопросы этой работы, и только при их нехватке — остальные.
+        чужой работы на допуске бесполезны. При заданном work берутся
+        только вопросы этой работы.
 
         Возвращается Retrieval, а не список: лексический поиск отдаёт топ-k
         всегда, даже когда ни одно слово запроса не встретилось толком, и

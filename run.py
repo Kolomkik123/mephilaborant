@@ -51,7 +51,7 @@ def setup():
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "ui"
     if command == "manual":
-        # Отдельная локальная база на каждое издание: номера работ пересекаются.
+        # Одна локальная база на набор PDF. Номера работ могут совпадать.
         import re
         if len(sys.argv) != 3 or not re.fullmatch(r"[\w-]+", sys.argv[2]):
             print("Использование: python run.py manual <название_набора>")

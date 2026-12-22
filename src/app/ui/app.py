@@ -69,8 +69,14 @@ with st.sidebar:
     backend = st.selectbox("Поиск по методичкам", ["team", "legacy"],
         index=0 if os.getenv("RETRIEVAL_BACKEND", "team")=="team" else 1,
         format_func=lambda value: "Поисковик команды · MiniLM + Chroma" if value=="team" else "Встроенный BM25")
+    if backend == "team" and team_manifest().get("fragments"):
+        try:
+            import chromadb
+        except (ImportError, OSError):
+            st.warning("Не удалось загрузить Chroma. Для поиска по PDF используется BM25.")
+            backend = "legacy"
     manifest = team_manifest() if backend=="team" else legacy_manifest()
-    st.metric("Фрагментов методички", manifest.get("fragments", 0))
+    st.metric("Пособий в поиске", manifest.get("documents", 0))
     for source in manifest.get("sources", []):
         st.caption("Источник — " + source)
     if backend == "team" and not manifest.get("fragments"):
@@ -81,7 +87,8 @@ with st.sidebar:
         from app.data.index import load_index
         books = sorted(settings.methodics_dir.glob("*.pdf"))
         if books:
-            book = st.selectbox("Практикум", books, format_func=lambda path: path.stem)
+            book = st.selectbox("PDF для просмотра", books, format_func=lambda path: path.stem,
+                                help="Выбор страницы не ограничивает поиск по другим пособиям.")
             with pymupdf.open(book) as pdf:
                 number = st.number_input("Страница PDF", min_value=1, max_value=len(pdf), value=1)
                 st.image(pdf[number - 1].get_pixmap(matrix=pymupdf.Matrix(1.7, 1.7)).tobytes("png"),
@@ -93,7 +100,7 @@ with st.sidebar:
                 st.text(item.text)
         else:
             st.info("Добавьте практикум в папку методичек и обновите базу.")
-    st.caption("Поиск идёт по локальной базе. Для формулы маятника сверяем разметку страницы PDF.")
+    st.caption("Поиск идёт по всем PDF в базе. Номер работы ограничивает поиск разделами с этим номером.")
     st.divider()
     st.text_input("Ваш ник (для памяти Экзаменатора)", key="student_id")
     st.caption(f"Диалог: {st.session_state.chat_id}")
@@ -108,7 +115,8 @@ with tab_chat:
     st.caption("Пишите как в обычном чате: вопрос по методичке → Консультант, «Проверь меня по теме…» → "
                "Экзаменатор, повторные измерения → Расчётчик. Для графиков и МНК откройте «Форму расчёта».")
     chat_work = st.text_input("Номер лабораторной работы (необязательно)", key="chat_work",
-                              placeholder="Например: 1.3")
+                              placeholder="Например: 1.1",
+                              help="Ищем во всех пособиях. Для общего вопроса оставьте поле пустым.")
     with st.expander("Приложить таблицу или фото к следующему сообщению"):
         chat_table = st.text_area("Таблица с заголовком и единицами", "", height=120,
                                   key=f"chat_table_{st.session_state.attach_n}",
@@ -168,7 +176,7 @@ with tab_calc:
         photo = st.file_uploader("Фото таблицы", type=["png", "jpg", "jpeg"])
         st.caption("Числа после распознавания будут показаны для сверки с журналом.")
     work = st.text_input("Номер лабораторной работы", placeholder="Например: 1.3",
-        help="Укажите номер из выбранной методички. Маятник у Воронова — работа 1.1, в учебном образце — 1.3.")
+        help="Укажите номер работы. Ищем во всех пособиях с этим номером. Маятник у Воронова — работа 1.1.")
     question = st.text_area("Что найти и какие величины заданы (необязательно)",
         "",
         placeholder="Например: найди ускорение свободного падения. L = 1 м",

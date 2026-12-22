@@ -79,7 +79,7 @@ class Consultant(Agent):
         """Фрагменты для ответа. Возвращает (hits, найдено_по_смыслу)."""
         question = topic_of(question)
         if work and hasattr(self.retriever, "search_work"):
-            found = self.retriever.search_work(question, work, CONTEXT_FRAGMENTS)
+            found = self.retriever.search_work(question, work, SEARCH_K)
             return found.hits, found.relevant
         found: Retrieval = self.retriever.search(question, top_k=SEARCH_K, kind="text")
         hits = list(found.hits)
@@ -90,7 +90,7 @@ class Consultant(Agent):
             # работу студент назвал сам: берём её фрагменты по порядку, дальше решит ответ
             by_work = self.retriever.fragments_for(question, limit=CONTEXT_FRAGMENTS, work=work)
             return list(by_work.hits)[:CONTEXT_FRAGMENTS], bool(by_work.hits)
-        return hits[:CONTEXT_FRAGMENTS], bool(found.relevant and hits)
+        return hits, bool(found.relevant and hits)
 
     # --- ответ ---------------------------------------------------------
     @staticmethod
@@ -132,6 +132,8 @@ class Consultant(Agent):
                 return None
         best = []
         for item in sorted(scored, key=lambda row: -row[0]):
+            if best and item[4].fragment.source != best[0][4].fragment.source:
+                continue
             if any(other[3].casefold().startswith(item[3].casefold()) and len(other[3]) > len(item[3])
                    for other in scored):
                 continue
@@ -157,6 +159,8 @@ class Consultant(Agent):
     @staticmethod
     def _cited_hits(answer: str, hits) -> list:
         pages = {int(p) for p in PAGE_RE.findall(answer)}
+        if not pages.issubset({hit.fragment.page for hit in hits}):
+            return []
         return [hit for hit in hits if hit.fragment.page in pages]
 
     @staticmethod
@@ -194,10 +198,16 @@ class Consultant(Agent):
         mode, note, answer, used = "extractive", "", "", []
         if _use_model():
             try:
-                answer = self._from_model(question, hits)
+                # У разных авторов совпадают и номера работ, и номера страниц.
+                # Одна выдача модели должна ссылаться на страницы одной книги.
+                source = hits[0].fragment.source
+                context = [h for h in hits if h.fragment.source == source][:CONTEXT_FRAGMENTS]
+                answer = self._from_model(question, context)
                 if NO_ANSWER_MARK in answer:
-                    return self._refuse(NOT_FOUND, "not_in_manual", work, hits)
-                used = self._cited_hits(answer, hits)
+                    if all(h.fragment.source == source for h in hits):
+                        return self._refuse(NOT_FOUND, "not_in_manual", work, hits)
+                else:
+                    used = self._cited_hits(answer, context)
                 if used:
                     mode = "llm"
                 else:
@@ -213,8 +223,10 @@ class Consultant(Agent):
         steps = [{"node": "consultant", "result": "answered", "mode": mode}]
         if note:
             steps[0]["note"] = f"{note}; ответ собран из текста методички"
+        # Фрагмент с точным определением может оказаться ниже первых четырёх.
+        evidence = used + [h for h in hits if h.fragment.source == used[0].fragment.source and h not in used]
         return {"answer": answer, "citations": self._citations(used), "refused": False,
-                "payload": self._payload(work, mode, hits), "steps": steps}
+                "payload": self._payload(work, mode, evidence[:CONTEXT_FRAGMENTS]), "steps": steps}
 
 
 def consultant_node(state, context) -> dict:
